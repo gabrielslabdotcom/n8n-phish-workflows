@@ -1,0 +1,125 @@
+{
+  "name": "Discord /phish Minimal Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "discord/interactions",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "discord-interactions-webhook",
+      "name": "Discord Interactions Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 220]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Parse Discord interaction and branch: command -> modal, modal submit -> process\n// Note: Implement Ed25519 signature verification in production using the public key.\n\nfunction safeJsonParse(text) {\n  try { return JSON.parse(text || '{}'); } catch { return {}; }\n}\n\nconst headers = $json.headers || {};\nconst rawBody = $json.rawBody || '';\nconst body = $json.body || safeJsonParse(rawBody);\n\nconst type = body.type; // 1 = PING, 2 = APPLICATION_COMMAND, 5 = MODAL_SUBMIT, 3 = COMPONENT\nconst data = body.data || {};\nconst token = body.token;\nconst application_id = body.application_id;\nconst member = body.member || {};\nconst user = member.user || body.user || {};\nconst guild_id = body.guild_id;\nconst channel_id = body.channel_id;\n\nif (type === 1) {\n  // PING -> PONG\n  return [{ json: { replyType: 'PONG', response: { type: 1 } } }];\n}\n\nif (type === 2) {\n  // Slash command: open modal\n  // Build a modal response (type 9)\n  const modal = {\n    type: 9,\n    data: {\n      custom_id: 'phish_modal',\n      title: 'Report Phish',\n      components: [\n        {\n          type: 1,\n          components: [\n            { type: 4, custom_id: 'email', label: 'Sender Email (required)', style: 1, min_length: 3, required: true, placeholder: 'e.g., badguy@example.com' }\n          ]\n        },\n        {\n          type: 1,\n          components: [\n            { type: 4, custom_id: 'partial_subject', label: 'Partial Subject (optional)', style: 1, required: false, placeholder: 'e.g., password reset' }\n          ]\n        }\n      ]\n    }\n  };\n\n  return [{ json: { replyType: 'MODAL', response: modal, application_id, token, channel_id } }];\n}\n\nif (type === 5) {\n  // Modal submit\n  // Extract components values\n  let email = '';\n  let partialSubject = '';\n  const rows = (data.components || []);\n  for (const row of rows) {\n    const comps = row.components || [];\n    for (const comp of comps) {\n      if (comp.custom_id === 'email') email = comp.value || '';\n      if (comp.custom_id === 'partial_subject') partialSubject = comp.value || '';\n    }\n  }\n  \n  // Basic validation\n  const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  const valid = emailRegex.test(email);\n\n  return [{ json: { replyType: 'PROCESS', valid, error: valid ? undefined : 'Invalid email format', emailAddress: email, partialSubject, application_id, token, channel_id } }];\n}\n\n// Default passthrough\nreturn [{ json: { replyType: 'UNKNOWN', body } }];"
+      },
+      "id": "route-interaction",
+      "name": "Route Interaction",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [480, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {}
+      },
+      "id": "respond-modal-or-pong",
+      "name": "Respond Modal/Pong",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [720, 160]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ type: 4, data: { content: 'Validation failed: ' + $json.error, flags: 64 } }) }}",
+        "options": {}
+      },
+      "id": "respond-validation-error",
+      "name": "Respond Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [720, 280]
+    },
+    {
+      "parameters": {
+        "url": "https://api.mimecast.com/api/blocked-senders/add",
+        "authentication": "none",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "Authorization", "value": "=\"Bearer \" + $env.MIMECAST_TOKEN" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParametersJson": "={\n  \"email\": $json.emailAddress,\n  \"reason\": \"Discord /phish submission\"\n}"
+      },
+      "id": "mimecast-block-sender",
+      "name": "Mimecast Block Sender (HTTP)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [960, 220]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://discord.com/api/v10/webhooks/' + $json.application_id + '/' + $json.token }}",
+        "authentication": "none",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParametersJson": "={\n  \"content\": \"Processed report for \" + $json.emailAddress + ($json.partialSubject ? (' | ' + $json.partialSubject) : ''),\n  \"flags\": 64\n}"
+      },
+      "id": "discord-followup",
+      "name": "Discord Follow-up (Ephemeral)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1200, 220]
+    }
+  ],
+  "connections": {
+    "Discord Interactions Webhook": {
+      "main": [
+        [
+          { "node": "Route Interaction", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Route Interaction": {
+      "main": [
+        [
+          { "node": "Respond Modal/Pong", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Respond Validation Error", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Mimecast Block Sender (HTTP)", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Mimecast Block Sender (HTTP)": {
+      "main": [
+        [
+          { "node": "Discord Follow-up (Ephemeral)", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [ { "name": "Discord" }, { "name": "/phish" } ]
+}

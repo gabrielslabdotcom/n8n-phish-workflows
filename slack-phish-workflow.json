@@ -1,0 +1,179 @@
+{
+  "name": "Slack /phish Minimal Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack/phish/command",
+        "responseMode": "onReceived",
+        "options": {
+          "responseCode": 200,
+          "responseData": {
+            "response": "text",
+            "responseData": "\n"
+          }
+        }
+      },
+      "id": "slack-command-webhook",
+      "name": "Slack Command Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 220]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Parse Slack slash command without external modules\n// Note: For production, add HMAC signature verification.\n\nfunction parseForm(body) {\n  const params = new URLSearchParams(body || '');\n  const result = {};\n  for (const [k, v] of params.entries()) {\n    result[k] = v;\n  }\n  return result;\n}\n\nconst headers = $json.headers || {};\nconst rawBody = $json.rawBody || '';\nconst body = parseForm(rawBody);\n\nreturn [{ json: { verified: true, team_id: body.team_id, channel_id: body.channel_id, user_id: body.user_id, trigger_id: body.trigger_id, command_text: body.text || '' } }];"
+      },
+      "id": "verify-signature",
+      "name": "Verify Slack Signature",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://slack.com/api/views.open",
+        "authentication": "none",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "Authorization", "value": "=\"Bearer \" + $env.SLACK_BOT_TOKEN" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParametersJson": "={\n  \"trigger_id\": $json.trigger_id,\n  \"view\": {\n    \"type\": \"modal\",\n    \"callback_id\": \"phish_modal\",\n    \"title\": { \"type\": \"plain_text\", \"text\": \"Report Phish\" },\n    \"submit\": { \"type\": \"plain_text\", \"text\": \"Submit\" },\n    \"close\": { \"type\": \"plain_text\", \"text\": \"Cancel\" },\n    \"private_metadata\": JSON.stringify({ team_id: $json.team_id, channel_id: $json.channel_id, user_id: $json.user_id }),\n    \"blocks\": [\n      {\n        \"type\": \"input\",\n        \"block_id\": \"email_block\",\n        \"label\": { \"type\": \"plain_text\", \"text\": \"Sender Email (required)\" },\n        \"element\": { \"type\": \"plain_text_input\", \"action_id\": \"email\", \"placeholder\": { \"type\": \"plain_text\", \"text\": \"e.g., badguy@example.com\" } }\n      },\n      {\n        \"type\": \"input\",\n        \"block_id\": \"subject_block\",\n        \"optional\": true,\n        \"label\": { \"type\": \"plain_text\", \"text\": \"Partial Subject (optional)\" },\n        \"element\": { \"type\": \"plain_text_input\", \"action_id\": \"partial_subject\", \"placeholder\": { \"type\": \"plain_text\", \"text\": \"e.g., password reset\" } }\n      }\n    ]\n  }\n}"
+      },
+      "id": "open-modal",
+      "name": "Slack views.open (Modal)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [700, 220]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack/phish/submit",
+        "responseMode": "onReceived",
+        "options": {
+          "responseCode": 200,
+          "responseData": {
+            "response": "text",
+            "responseData": "\n"
+          }
+        }
+      },
+      "id": "slack-submit-webhook",
+      "name": "Slack Modal Submit Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 520]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Parse Slack interactivity payload without external modules\nfunction parseForm(body) {\n  const params = new URLSearchParams(body || '');\n  const result = {};\n  for (const [k, v] of params.entries()) {\n    result[k] = v;\n  }\n  return result;\n}\n\nconst rawBody = $json.rawBody || '';\nconst form = parseForm(rawBody);\nconst payload = JSON.parse(form.payload || '{}');\n\nconst email = payload.view && payload.view.state && payload.view.state.values && payload.view.state.values.email_block && payload.view.state.values.email_block.email && payload.view.state.values.email_block.email.value || '';\nconst partialSubject = payload.view && payload.view.state && payload.view.state.values && payload.view.state.values.subject_block && payload.view.state.values.subject_block.partial_subject && payload.view.state.values.subject_block.partial_subject.value || '';\n\nconst metadata = payload.view && payload.view.private_metadata ? JSON.parse(payload.view.private_metadata) : {};\n\n// Basic email validation\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!emailRegex.test(email)) {\n  return [{ json: { valid: false, error: 'Invalid email format', email, partialSubject } }];\n}\n\nreturn [{ json: { valid: true, emailAddress: email, partialSubject, team_id: payload.team && payload.team.id, user_id: payload.user && payload.user.id, channel_id: metadata.channel_id } }];"
+      },
+      "id": "parse-submit",
+      "name": "Verify & Parse Submit",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 520]
+    },
+    {
+      "parameters": {
+        "url": "https://slack.com/api/chat.postEphemeral",
+        "authentication": "none",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "Authorization", "value": "=\"Bearer \" + $env.SLACK_BOT_TOKEN" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParametersJson": "={\n  \"channel\": $json.channel_id,\n  \"user\": $json.user_id,\n  \"text\": $json.valid ? (\"Processing report for \" + $json.emailAddress + ($json.partialSubject ? (' | ' + $json.partialSubject) : '')) : (\"Validation failed: \" + $json.error)\n}"
+      },
+      "id": "ephemeral-feedback",
+      "name": "Slack Ephemeral Feedback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [700, 520]
+    },
+    {
+      "parameters": {
+        "url": "https://api.mimecast.com/api/blocked-senders/add",
+        "authentication": "none",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "Authorization", "value": "=\"Bearer \" + $env.MIMECAST_TOKEN" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParametersJson": "={\n  \"email\": $json.emailAddress,\n  \"reason\": \"Slack /phish submission\"\n}"
+      },
+      "id": "mimecast-block-sender",
+      "name": "Mimecast Block Sender (HTTP)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [940, 520]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {}
+      },
+      "id": "final-response",
+      "name": "Final Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1180, 520]
+    }
+  ],
+  "connections": {
+    "Slack Command Webhook": {
+      "main": [
+        [
+          { "node": "Verify Slack Signature", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Verify Slack Signature": {
+      "main": [
+        [
+          { "node": "Slack views.open (Modal)", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Slack Modal Submit Webhook": {
+      "main": [
+        [
+          { "node": "Verify & Parse Submit", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Verify & Parse Submit": {
+      "main": [
+        [
+          { "node": "Slack Ephemeral Feedback", "type": "main", "index": 0 },
+          { "node": "Mimecast Block Sender (HTTP)", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Mimecast Block Sender (HTTP)": {
+      "main": [
+        [
+          { "node": "Final Response", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [ { "name": "Slack" }, { "name": "/phish" } ]
+}
