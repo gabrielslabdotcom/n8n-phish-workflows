@@ -84,6 +84,26 @@ If the modal doesn’t appear:
 
 ---
 
+## Using n8n locally (dev-friendly)
+If n8n runs on your laptop or a private network, expose it securely so Discord can reach your Interactions endpoint.
+
+Options:
+- ngrok
+  - Run: `ngrok http 5678`
+  - Set Interactions Endpoint URL to: `https://YOUR-NGROK-SUBDOMAIN/webhook/discord/interactions`
+- Cloudflare Tunnel
+  - Run: `cloudflared tunnel --url http://localhost:5678`
+  - Use the generated https URL as your Interactions Endpoint
+- Public reverse proxy
+  - Put n8n behind Nginx/Traefik with TLS (Let’s Encrypt) and a DNS record
+
+Requirements:
+- HTTPS endpoint
+- Respond within ~3 seconds
+- Use guild commands for faster testing
+
+---
+
 ## Optional: Signature Verification (Recommended)
 Discord signs requests using Ed25519. For production hardening, verify signatures using:
 - Headers: `X-Signature-Ed25519` and `X-Signature-Timestamp`
