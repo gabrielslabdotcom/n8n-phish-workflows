@@ -1,37 +1,107 @@
-# Discord /phish Setup (Minimal)
+# Discord /phish Setup (Step‑by‑Step)
 
-## 1) Create a Discord Application
-- Go to https://discord.com/developers/applications
-- New Application → name it (e.g., Security Phish)
-- Record the Application ID and Public Key
+Follow these steps to get the Discord workflow running quickly. You’ll only do this once.
 
-## 2) Bot (optional for follow-ups via webhook token)
-- Add a Bot only if you plan to post via bot HTTP APIs requiring a token
-- For interaction response followups using the interaction token you do not need a bot token
+## What you’ll need
+- A Discord account with permission to create/manage an application
+- Your n8n base URL (e.g., https://n8n.company.com)
+- Mimecast API token in n8n env as `MIMECAST_TOKEN`
 
-## 3) Interactions Endpoint
-- In Application → General Information → Interactions Endpoint URL
-  - Set to: https://YOUR_N8N_HOST/webhook/discord/interactions
-- n8n route must respond to PING with `{ "type": 1 }`
-- Implement Ed25519 signature verification in production using headers:
-  - `X-Signature-Ed25519`
-  - `X-Signature-Timestamp`
-  - Public Key from your application
+---
 
-## 4) Register Slash Command `/phish`
-- Use Discord application commands (global or guild) registration (via REST or a one-time script):
-  - name: phish
-  - type: 1 (CHAT_INPUT)
-  - description: Report suspected phishing
-- On invocation, your endpoint will receive type 2 (APPLICATION_COMMAND) and should respond with a modal (type 9)
+## 1) Create the Discord Application (3 minutes)
+1. Open: https://discord.com/developers/applications
+2. Click "New Application" → name it (e.g., "Security Phish").
+3. In the left menu, note these values:
+   - Application ID
+   - Public Key (you’ll need this later for signature verification)
 
-## 5) Permissions
-- If using a bot, ensure it is invited to your guild with appropriate permissions to send messages where needed
+You don’t need to add a Bot for this minimal flow.
 
-## 6) Environment
-- Set `MIMECAST_TOKEN` in the n8n environment for Mimecast API
+---
 
-## 7) Test
-- In the target guild, run `/phish`
-- Modal prompts for Email (required) and Partial subject (optional)
-- Submit; you should see an ephemeral follow-up and Mimecast block execution
+## 2) Set the Interactions Endpoint URL (2 minutes)
+1. In your application, go to "General Information".
+2. Set Interactions Endpoint URL to:
+   - https://YOUR_N8N_HOST/webhook/discord/interactions
+   - Example: https://n8n.company.com/webhook/discord/interactions
+3. Click Save.
+
+This lets Discord send your slash command and modal submissions to n8n.
+
+---
+
+## 3) Register the `/phish` Slash Command (5 minutes)
+You have two options: quick (guild-only) or global. Guild (server) commands appear almost immediately.
+
+Option A — Guild command (recommended for testing):
+- Use a one-time REST call (you can run from a terminal with curl):
+
+  ```bash
+  # Replace PLACEHOLDERS: APPLICATION_ID, GUILD_ID, BOT_TOKEN
+  curl -X PUT \
+    -H "Authorization: Bot BOT_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '[{"name":"phish","type":1,"description":"Report suspected phishing"}]' \
+    https://discord.com/api/v10/applications/APPLICATION_ID/guilds/GUILD_ID/commands
+  ```
+
+Option B — Global command (takes up to 1 hour to propagate):
+
+  ```bash
+  # Replace PLACEHOLDERS: APPLICATION_ID, BOT_TOKEN
+  curl -X PUT \
+    -H "Authorization: Bot BOT_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '[{"name":"phish","type":1,"description":"Report suspected phishing"}]' \
+    https://discord.com/api/v10/applications/APPLICATION_ID/commands
+  ```
+
+Notes:
+- If you don’t have a Bot token, you can alternatively register commands using a short script or your preferred tool. A bot is not required for the interactions flow itself, only for this registration convenience.
+
+---
+
+## 4) Import and Activate the Workflow in n8n (2 minutes)
+1. Import `discord-phish-workflow.json` into n8n.
+2. Set environment variable `MIMECAST_TOKEN` for the Mimecast HTTP request node.
+3. Activate the workflow.
+
+---
+
+## 5) Test the Flow (2 minutes)
+1. In your Discord server (guild), type `/phish` and run it.
+2. A modal opens asking for:
+   - Email (required)
+   - Partial Subject (optional)
+3. Submit the modal.
+4. You should see an ephemeral confirmation and the Mimecast sender block should run.
+
+If the modal doesn’t appear:
+- Confirm the command exists (try `/` and search for `phish`).
+- For guild commands, make sure you targeted the correct GUILD_ID during registration.
+- Check n8n executions for any errors.
+
+---
+
+## Optional: Signature Verification (Recommended)
+Discord signs requests using Ed25519. For production hardening, verify signatures using:
+- Headers: `X-Signature-Ed25519` and `X-Signature-Timestamp`
+- Your app’s Public Key (from the developer portal)
+
+This workflow includes a note where to add verification logic inside the Function node. You can deploy behind a trusted reverse proxy that performs the verification, or implement it in the node if you prefer.
+
+---
+
+## Quick Troubleshooting
+- 401/403 when registering commands: ensure the Bot token is correct and the bot is added to the server (for guild commands).
+- Command not visible: global commands can take up to an hour; use a guild command for instant testing.
+- n8n receives requests but fails: check environment variables and ensure the workflow is active.
+- Mimecast action fails: verify `MIMECAST_TOKEN` and that it has permission to add blocked senders.
+
+---
+
+## What’s created
+- Slash command `/phish` → Discord calls your n8n endpoint
+- n8n replies with a modal → User enters Email and optional Partial Subject
+- On submit → n8n validates and blocks the sender in Mimecast → sends a private confirmation back in Discord
